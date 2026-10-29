@@ -699,10 +699,9 @@ void CPU_GO(int limit)
 #ifdef RPC_ENABLED
 		/* Single-step accounting: when the requested count is exhausted, spill
 		   registers and bail out of CPU_GO at an instruction boundary. */
-		if (REMOTE_StepTick()) {
-			UPDATE_GLOBAL_REGS;
-			CPU_GetStatus();
-			goto breakpoint_return;
+		if (REMOTE_StepTick(GET_PC())) {
+			ANTIC_xpos = ANTIC_xpos_limit;   /* end the CPU_GO loop */
+			break;
 		}
 #endif /* RPC_ENABLED */
 
@@ -870,15 +869,22 @@ void CPU_GO(int limit)
 			/* fire breakpoint */
 			PC--;
 #ifdef RPC_ENABLED
-			if (REMOTE_Enabled()) {
-				/* headless: spill regs and stop, do not enter the interactive
-				   monitor which would steal the terminal. */
-				UPDATE_GLOBAL_REGS;
-				CPU_GetStatus();
-				REMOTE_OnBreak();
-			} else
+			if (REMOTE_Enabled() && REMOTE_SkipBreak(GET_PC()))
+				{ PC++; goto no_breakpoint; }
 #endif
+#ifdef RPC_ENABLED
+			if (REMOTE_Enabled()) {
+				/* headless: stop at this instruction boundary (PC = breakpoint
+				   address) and leave CPU_GO; do not enter the interactive monitor. */
+				REMOTE_OnBreak();
+				ANTIC_xpos = ANTIC_xpos_limit;
+				break;
+			}
 			DO_BREAK;
+#endif
+#ifndef RPC_ENABLED
+			DO_BREAK;
+#endif
 			goto breakpoint_return;
 		no_breakpoint:
 			;

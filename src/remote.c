@@ -45,6 +45,7 @@
 #ifdef RPC_ENABLED
 
 /* Forward declarations used before their definitions below. */
+static void rpc_arm_skip(void);
 static int rpc_bp_count(void);
 static int rpc_bp_add(UWORD addr);
 static int rpc_bp_remove(UWORD addr);
@@ -196,6 +197,9 @@ static int rpc_execute(RPC_Message *m, char *line)
     int have1 = a1 != NULL, have2 = a2 != NULL;
 
     if (tok == NULL) { reply_err(m, "empty command"); return 0; }
+    if (strcasecmp(tok, "setpc") == 0) {   /* alias: setpc ADDR == setreg PC ADDR */
+        a2 = a1; have2 = have1; a1 = "PC"; have1 = 1; tok = "setreg";
+    }
 
     /* Force current CPU flags into CPU_regP so `regs` reflects live state. */
     CPU_GetStatus();
@@ -226,6 +230,7 @@ static int rpc_execute(RPC_Message *m, char *line)
                 reply_ok(m, "running");
             }
             rpc_steps_active = 0;
+            rpc_arm_skip();
             return 0;
         }
 
@@ -239,6 +244,7 @@ static int rpc_execute(RPC_Message *m, char *line)
             rpc_steps_active = 1;
             rpc_steps_remaining = n;
             rpc_mode = RPC_MODE_RUNNING;
+            rpc_arm_skip();
             reply_ok(m, "stepping");
             return 0;
         }
@@ -253,8 +259,7 @@ static int rpc_execute(RPC_Message *m, char *line)
             size_t o = 0;
             for (long i = 0; i < len && i < 0xffff; i++) {
                 UBYTE b = MEMORY_SafeGetByte((UWORD) ((addr + i) & 0xffff));
-                o += (size_t) snprintf(hex + o, sizeof hex - o, "%02X%c", (int) b,
-                                       (i + 1 < len && i + 1 < 0xffff) ? ' ' : '\0');
+                o += (size_t) snprintf(hex + o, sizeof hex - o, i ? " %02X" : "%02X", (int) b);
             }
             reply(m, "ok", hex, o);
             return 0;
@@ -403,7 +408,6 @@ static int rpc_execute(RPC_Message *m, char *line)
 
         case CMD_QUIT:
             rpc_quit = 1;
-            INPUT_key_code = AKEY_EXIT;   /* consumed by Atari800_Frame -> clean exit */
             reply_ok(m, "bye");
             return 1;                     /* tell drain loop to stop pulling */
 
@@ -495,8 +499,29 @@ void REMOTE_OnBreak(void)
     rpc_break_pending = 1;
 }
 
-int REMOTE_StepTick(void)
+static int rpc_skip_stage = 0;   /* 1 armed, 2 = first instruction after resume */
+static unsigned rpc_skip_pc = 0;
+
+static void rpc_arm_skip(void)
 {
+    rpc_skip_pc = CPU_regPC;
+    rpc_skip_stage = 1;
+}
+
+int REMOTE_SkipBreak(unsigned pc)
+{
+    return rpc_skip_stage == 2 && pc == rpc_skip_pc;
+}
+
+int REMOTE_StepTick(unsigned pc)
+{
+    (void) pc;
+    if (rpc_break_pending || rpc_mode == RPC_MODE_PAUSED)
+        return 1;                       /* stopped: bail out of CPU_GO at once */
+    if (rpc_skip_stage == 2)
+        rpc_skip_stage = 0;
+    else if (rpc_skip_stage == 1)
+        rpc_skip_stage = 2;
     if (!rpc_steps_active)
         return 0;
     if (rpc_steps_remaining <= 0) {
@@ -512,6 +537,12 @@ int REMOTE_Frame(void)
 {
     if (!rpc_enabled)
         return 0;
+    if (rpc_quit) {                     /* deferred so the "bye" reply is flushed */
+        usleep(100000);
+        unlink(rpc_path);
+        Atari800_Exit(FALSE);
+        exit(0);
+    }
     if (!rpc_started) {
         rpc_started = 1;
         rpc_start_listener();
@@ -553,7 +584,7 @@ static int rpc_start_listener(void)
     memset(&sa, 0, sizeof sa);
     sa.sun_family = AF_UNIX;
     strncpy(sa.sun_path, rpc_path, sizeof sa.sun_path - 1);
-    len = (socklen_t) (sizeof sa.sun_family + strlen(sa.sun_path));
+    len = (socklen_t) SUN_LEN(&sa);
 
     if (bind(rpc_listen_fd, (struct sockaddr *) &sa, len) < 0) {
         Log_print("RPC: bind %s failed: %s", rpc_path, strerror(errno));

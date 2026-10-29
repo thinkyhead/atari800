@@ -53,6 +53,9 @@ void REMOTE_OnBreak(void);
 
 /* Single-step accounting. Returns 1 when the requested number of instructions
  * have run and the CPU should bail out of CPU_GO (registers spilled by caller). */
-int REMOTE_StepTick(void);
+int REMOTE_StepTick(unsigned pc);
+
+/* 1 if a resume just left a breakpoint at PC: suppress it for one instruction. */
+int REMOTE_SkipBreak(unsigned pc);
 
 #endif /* REMOTE_H_ */
