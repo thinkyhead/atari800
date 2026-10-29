@@ -908,6 +908,7 @@ if [[ "$a8_target" = libatari800 ]]; then
     WANT_MONITOR_TRACE=no
     WANT_MONITOR_ANSI=no
     WANT_MONITOR_UTF8=no
+    WANT_RPC_ENABLED=no
 else
     A8_OPTION(monitorasm,yes,
               [Provide an assembler in the monitor (default=ON)],
@@ -955,6 +956,17 @@ else
               MONITOR_UTF8,[Define to use UTF-8 in the monitor.]
              )
 fi
+
+A8_OPTION(rpc,yes,
+          [Enable the remote control socket (default=ON)],
+          RPC_ENABLED,[Define to enable the RPC control interface.]
+         )
+if [[ "$WANT_RPC_ENABLED" = "yes" ]]; then
+    if [[ "$a8_target" != "libatari800" ]]; then
+        AC_DEFINE(MONITOR_BREAKPOINTS, 1, [Define to enable user-defined breakpoints for the RPC interface.])
+    fi
+fi
+
 
 if [[ "$WANT_EVENT_RECORDING" != "no" ]]; then
 dnl we already checked for libz and added it to LIBS

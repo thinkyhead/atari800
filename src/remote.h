@@ -1,0 +1,58 @@
+/*
+ * remote.h - RPC control interface for atari800 (headless agentic debugging).
+ *
+ * Adds an optional UNIX-domain socket, opened with "-rpc <path>", speaking a
+ * simple length-free line protocol:
+ *
+ *   Request : <CMD> [<arg> ...]\n          (single ASCII line)
+ *   Response: <status>\n<len>\n<body>      status = "ok" or "err <msg>"
+ *
+ * Commands (hex args, case-insensitive):
+ *   ping                      -> body "pong"
+ *   pause                     -> freeze the machine (CPU stops between frames)
+ *   run [FRAMES]              -> run continuously, or for FRAMES frames then pause
+ *   step [N]                  -> execute N instructions (default 1) then pause
+ *   peek  ADDR [LEN]          -> body = hex bytes "AA BB ..." of CPU-visible memory
+ *   dump  ADDR LEN            -> body = raw binary bytes (exact LEN octets)
+ *   poke  ADDR B1 [B2 ...]    -> write bytes into memory (respects RW attributes)
+ *   fill  ADDR LEN BVAL       -> fill LEN bytes with BVAL
+ *   regs                      -> body "PC=xxxx A=xx X=xx Y=xx S=xx P=xx NV-BDIZC"
+ *   setreg A|X|Y|S|P|PC VAL   -> write a 6502 register
+ *   bp                        -> list breakpoints
+ *   bp ADDR                   -> break when PC==ADDR
+ *   bp ADDR clear | bp clear  -> remove address breakpoint / all breakpoints
+ *   reset [cold|warm]         -> Atari800_Coldstart() / Atari800_Warmstart()
+ *   quit                      -> exit the emulator cleanly
+ *
+ * Concurrency: commands are queued from per-connection reader threads and
+ * executed ONLY on the emulator thread from REMOTE_Frame(), which is called at
+ * the top of Atari800_Frame(). Never touch emulator state from the listener
+ * threads. Responses are sent back by the reader thread that posted the request.
+ *
+ * CC0 / public domain. Integrated into atari800 as an add-on module.
+ */
+#ifndef REMOTE_H_
+#define REMOTE_H_
+
+/* Called once at startup from the option parser: remember the socket path. */
+void REMOTE_Init(const char *path);
+
+/* Called at the top of every Atari800_Frame(). Lazily starts the listener
+ * thread on first call, drains the command mailbox, and applies the pause /
+ * run-count state machine. Returns non-zero if the frame should be skipped
+ * because the machine is currently paused. */
+int REMOTE_Frame(void);
+
+/* --- hooks called from cpu.c (emulator thread, inside CPU_GO) --- */
+
+/* 1 if the RPC socket is active (breakpoints should stay headless). */
+int REMOTE_Enabled(void);
+
+/* Called when a user breakpoint fires: record pending stop, spill already done. */
+void REMOTE_OnBreak(void);
+
+/* Single-step accounting. Returns 1 when the requested number of instructions
+ * have run and the CPU should bail out of CPU_GO (registers spilled by caller). */
+int REMOTE_StepTick(void);
+
+#endif /* REMOTE_H_ */

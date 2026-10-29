@@ -79,6 +79,7 @@
 #include "log.h"
 #include "memory.h"
 #include "monitor.h"
+#include "remote.h"
 #ifdef IDE
 #  include "ide.h"
 #endif
@@ -768,6 +769,11 @@ int Atari800_Initialise(int *argc, char *argv[])
 			else if (strcmp(argv[i], "-bpc") == 0)
 				if (i_a) MONITOR_BPC(argv[++i]); else a_m = TRUE;
 #endif /* MONITOR_BREAK */
+#ifdef RPC_ENABLED
+			else if (strcmp(argv[i], "-rpc") == 0) {
+				if (i_a) REMOTE_Init(argv[++i]); else a_m = TRUE;
+			}
+#endif /* RPC_ENABLED */
 #ifdef HAVE_DOWNLOAD
 			else if (strcmp(argv[i], "-download-roms") == 0) {
 				static const char *rom_exts[] = {".rom", NULL};
@@ -1444,6 +1450,10 @@ static void basic_frame(void)
 
 void Atari800_Frame(void)
 {
+#ifdef RPC_ENABLED
+	if (REMOTE_Frame())
+		return;   /* RPC: machine is paused; do not advance this frame */
+#endif
 #ifndef BASIC
 	static int refresh_counter = 0;
 

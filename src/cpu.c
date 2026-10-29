@@ -69,6 +69,7 @@
 #include "pokey.h"
 #include "memory.h"
 #include "monitor.h"
+#include "remote.h"
 #ifndef BASIC
 #include "statesav.h"
 #ifndef __PLUS
@@ -695,6 +696,16 @@ void CPU_GO(int limit)
 		MEMORY_mem[0x10000] = MEMORY_mem[0];
 #endif
 
+#ifdef RPC_ENABLED
+		/* Single-step accounting: when the requested count is exhausted, spill
+		   registers and bail out of CPU_GO at an instruction boundary. */
+		if (REMOTE_StepTick()) {
+			UPDATE_GLOBAL_REGS;
+			CPU_GetStatus();
+			goto breakpoint_return;
+		}
+#endif /* RPC_ENABLED */
+
 		insn = GET_CODE_BYTE();
 
 #ifdef MONITOR_BREAKPOINTS
@@ -858,6 +869,15 @@ void CPU_GO(int limit)
 			}
 			/* fire breakpoint */
 			PC--;
+#ifdef RPC_ENABLED
+			if (REMOTE_Enabled()) {
+				/* headless: spill regs and stop, do not enter the interactive
+				   monitor which would steal the terminal. */
+				UPDATE_GLOBAL_REGS;
+				CPU_GetStatus();
+				REMOTE_OnBreak();
+			} else
+#endif
 			DO_BREAK;
 			goto breakpoint_return;
 		no_breakpoint:

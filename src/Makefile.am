@@ -80,6 +80,7 @@ atari800_SOURCES = \
 	pbi.c pbi.h \
 	pia.c pia.h \
 	pokey.c pokey.h \
+	remote.c remote.h \
 	roms/altirra_5200_os.c roms/altirra_5200_os.h \
 	roms/altirra_5200_charset.c \
 	rtime.c rtime.h \
