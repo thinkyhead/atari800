@@ -761,6 +761,11 @@ static void rpc_drain(void)
 /* ------------------------------------------------------------------ */
 /* Public hooks used from atari.c and cpu.c */
 
+int REMOTE_Stopped(void)
+{
+    return rpc_enabled && (rpc_break_pending || rpc_mode == RPC_MODE_PAUSED);
+}
+
 int REMOTE_Enabled(void)
 {
     return rpc_enabled;

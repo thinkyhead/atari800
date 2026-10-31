@@ -58,6 +58,9 @@ int REMOTE_Frame(void);
 /* 1 if the RPC socket is active (breakpoints should stay headless). */
 int REMOTE_Enabled(void);
 
+/* 1 while the machine is stopped (break, finished step or pause): no interrupts may be taken. */
+int REMOTE_Stopped(void);
+
 /* Called when a user breakpoint fires: record pending stop, spill already done. */
 void REMOTE_OnBreak(void);
 

@@ -379,6 +379,12 @@ void CPU_NMI(void)
 	UBYTE data;
 #endif
 
+#ifdef RPC_ENABLED
+	/* A machine stopped by the debugger must not take an interrupt: it would push PC
+	   and jump to the OS handler, so a breakpoint would appear to land in the NMI entry. */
+	if (REMOTE_Stopped())
+		return;
+#endif
 	if(CPU_delayed_nmi > 0)
 		CPU_GO(ANTIC_xpos_limit + CPU_delayed_nmi);
 
@@ -622,6 +628,9 @@ void CPU_GO(int limit)
 
 	UPDATE_LOCAL_REGS;
 
+#ifdef RPC_ENABLED
+	if (!REMOTE_Stopped())
+#endif
 	CPUCHECKIRQ;
 
 #ifndef FALCON_CPUASM
