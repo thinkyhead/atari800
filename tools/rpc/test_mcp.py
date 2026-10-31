@@ -29,7 +29,7 @@ async def main():
                 return json.loads(t) if t.lstrip().startswith("{") else t
             tools = sorted(t.name for t in (await s.list_tools()).tools)
             print("tools:", len(tools), tools)
-            chk("tool count", len(tools), 24)
+            chk("tool count", len(tools), 26)
             print(await call("atari800_launch", pause_at_start=True))
             await asyncio.sleep(0.3)
             await call("atari800_poke", address=0xD40E, data=[0])        # NMI off
@@ -44,6 +44,10 @@ async def main():
             r2 = await call("atari800_registers")
             chk("bp hit PC", r2["PC"], "2005")
             print(await call("atari800_hexdump", address=0x2000, length=16))
+            st = await call("atari800_state")
+            chk("state after breakpoint", (st["state"], st["reason"]), ("paused", "breakpoint"))
+            dis = await call("atari800_disassemble", address=0x2000, count=2)
+            chk("disassemble", [l.split("  ")[-1].strip() for l in dis.splitlines()], ["LDA #$05", "STA $0600"])
             # --- screen + keyboard through MCP: boot BASIC, type, look at the picture
             await call("atari800_launch", basic=True)
             await call("atari800_run", frames=240)

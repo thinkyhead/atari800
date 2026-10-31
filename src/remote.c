@@ -80,6 +80,7 @@ static int rpc_steps_active = 0;    /* a step is in progress */
 static long rpc_steps_remaining = 0;
 static volatile int rpc_break_pending = 0;
 static int rpc_quit = 0;
+static const char *rpc_stop_reason = "none";   /* why the machine last stopped */
 
 /* ------------------------------------------------------------------ */
 /* Command mailbox (guarded; touched by reader threads and the executor) */
@@ -172,7 +173,7 @@ enum {
     CMD_PING, CMD_PAUSE, CMD_RUN, CMD_STEP, CMD_PEEK, CMD_DUMP,
     CMD_POKE, CMD_FILL, CMD_REGS, CMD_SETREG, CMD_BP, CMD_RESET,
     CMD_QUIT, CMD_SCREEN, CMD_PALETTE, CMD_KEY, CMD_TYPE, CMD_JOY, CMD_CONSOL,
-    CMD_LOAD, CMD_SAVESTATE, CMD_LOADSTATE
+    CMD_LOAD, CMD_SAVESTATE, CMD_LOADSTATE, CMD_STATE, CMD_DISASM
 };
 
 static int lookup_cmd(const char *t)
@@ -180,7 +181,7 @@ static int lookup_cmd(const char *t)
     static const char *names[] = {
         "ping", "pause", "run", "step", "peek", "dump", "poke",
         "fill", "regs", "setreg", "bp", "reset", "quit", "screen", "palette", "key",
-        "type", "joy", "consol", "load", "savestate", "loadstate"
+        "type", "joy", "consol", "load", "savestate", "loadstate", "state", "disasm"
     };
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
         if (strcasecmp(t, names[i]) == 0)
@@ -322,6 +323,7 @@ static int rpc_execute(RPC_Message *m, char *line)
 
         case CMD_PAUSE:
             rpc_mode = RPC_MODE_PAUSED;
+            rpc_stop_reason = "pause";
             reply_ok(m, "paused");
             return 0;
 
@@ -643,6 +645,39 @@ static int rpc_execute(RPC_Message *m, char *line)
             return 0;
         }
 
+        case CMD_STATE: {    /* "running" or "paused reason=R frame=N" */
+            char b[96];
+            int paused = rpc_mode == RPC_MODE_PAUSED || rpc_break_pending;
+            if (paused)
+                snprintf(b, sizeof b, "paused reason=%s frame=%d", rpc_stop_reason, Atari800_nframes);
+            else
+                snprintf(b, sizeof b, "running reason=none frame=%d", Atari800_nframes);
+            reply_ok(m, b);
+            return 0;
+        }
+
+        case CMD_DISASM: {   /* disasm ADDR [COUNT]: the monitor's own disassembly, one line per instruction */
+            int ok;
+            long addr = hexparse(a1 ? a1 : "", &ok);
+            long cnt = 10;
+            char *buf = NULL;
+            size_t sz = 0;
+            FILE *fp;
+            UWORD pc;
+            if (!have1 || !ok) { reply_err(m, "disasm: need address"); return 0; }
+            if (have2) { cnt = hexparse(a2, &ok); if (!ok || cnt < 1) cnt = 10; }
+            if (cnt > 256) cnt = 256;
+            fp = open_memstream(&buf, &sz);
+            if (fp == NULL) { reply_err(m, "disasm: out of memory"); return 0; }
+            pc = (UWORD) addr;
+            for (long i = 0; i < cnt; i++)
+                pc = MONITOR_ShowInstruction(fp, pc);
+            fclose(fp);                       /* flushes buf/sz */
+            reply(m, "ok", buf ? buf : "", buf ? sz : 0);
+            free(buf);
+            return 0;
+        }
+
         case CMD_QUIT:
             rpc_quit = 1;
             reply_ok(m, "bye");
@@ -734,6 +769,7 @@ int REMOTE_Enabled(void)
 void REMOTE_OnBreak(void)
 {
     rpc_break_pending = 1;
+    rpc_stop_reason = "breakpoint";
 }
 
 static int rpc_skip_stage = 0;   /* 1 armed, 2 = first instruction after resume */
@@ -764,6 +800,7 @@ int REMOTE_StepTick(unsigned pc)
     if (rpc_steps_remaining <= 0) {
         rpc_steps_active = 0;
         rpc_break_pending = 1;
+        rpc_stop_reason = "step";
         return 1;
     }
     rpc_steps_remaining--;
@@ -795,6 +832,7 @@ int REMOTE_Frame(void)
     if (rpc_mode == RPC_MODE_RUNCOUNT) {
         if (Atari800_nframes - rpc_run_base >= rpc_run_n) {
             rpc_mode = RPC_MODE_PAUSED;
+            rpc_stop_reason = "runcount";
             return 1;
         }
     }

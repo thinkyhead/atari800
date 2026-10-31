@@ -363,5 +363,25 @@ def atari800_load_state(path: str) -> str:
     return _ok("loadstate " + os.path.expanduser(path)).decode()
 
 
+@mcp.tool()
+def atari800_state() -> dict:
+    """Is the machine running or paused, and why did it last stop?
+    reason: pause | step | breakpoint | runcount | none (running). Poll this after
+    atari800_run to learn that a breakpoint was hit."""
+    parts = _ok("state").decode().split()
+    d = {"state": parts[0]}
+    for p in parts[1:]:
+        k, _, v = p.partition("=")
+        d[k] = int(v) if k == "frame" else v
+    return d
+
+
+@mcp.tool()
+def atari800_disassemble(address: int | str, count: int = 12) -> str:
+    """Disassemble `count` instructions starting at address, using the emulator's own
+    disassembler (includes OS labels). One instruction per line."""
+    return _ok(f"disasm {_hex(address)} {_hex(max(1, min(count, 256)))}").decode()
+
+
 if __name__ == "__main__":
     mcp.run()

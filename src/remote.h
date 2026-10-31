@@ -30,6 +30,8 @@
  *   consol [start] [select] [option] | none -> hold console keys
  *   load PATH                 -> boot/run XEX/COM/BAS/ATR/CAR (cold start)
  *   savestate PATH / loadstate PATH
+ *   state                     -> "running|paused reason=none|pause|step|breakpoint|runcount frame=N"
+ *   disasm ADDR [COUNT]       -> COUNT (default 10) disassembled instructions, one per line
  *   quit                      -> exit the emulator cleanly
  *
  * Concurrency: commands are queued from per-connection reader threads and

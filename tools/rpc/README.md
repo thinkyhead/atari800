@@ -22,13 +22,15 @@ Numbers are hex unless stated. Blank lines are ignored.
 | palette | 768 bytes RGB |
 | key HEX [FRAMES] / type TEXT | raw Atari key code / ASCII text (`\n` = RETURN) |
 | joy PORT DIR [FIRE] / consol KEYS | held until changed (`joy N off`, `consol none` release) |
+| state | `running` or `paused reason=pause\|step\|breakpoint\|runcount frame=N` (poll after `run`) |
+| disasm A [N] | N instructions from A, the emulator's own disassembly, one per line |
 | load PATH / savestate PATH / loadstate PATH | XEX/COM/BAS/ATR/CAR boot; machine state |
 
 Notes: `regs` while running is a frame-boundary snapshot; exact when paused/stepped/at a breakpoint.
 With NMI enabled a `step` may enter the OS interrupt handler, as on hardware.
 
 ## Files
-- `atari800_mcp.py` - MCP server (24 tools), `uv run --script`; needs `mcp<2`.
+- `atari800_mcp.py` - MCP server (26 tools), `uv run --script`; needs `mcp<2`.
 - `a8png.py` - stdlib PNG encoder for frames.
 - Tests: `a8rpc_smoke.py` (protocol), `a8rpc_cpu_test.py` (step/breakpoints; needs a `-nobasic -rpc /tmp/a8rpc.sock` instance),
   `a8rpc_io_test.py` (screen/input/state/load; launches its own), `test_mcp.py` (end-to-end over MCP stdio).
