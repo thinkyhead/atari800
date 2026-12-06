@@ -48,3 +48,7 @@
 
 # VS Code
 /.vscode
+
+# Other
+.DS_Store
+.atari800.cfg
