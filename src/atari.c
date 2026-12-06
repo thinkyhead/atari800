@@ -1176,7 +1176,11 @@ int Atari800_Exit(int run_monitor)
 		/* We'd better save the configuration before calling the *_Exit() functions -
 		   there's a danger that they might change some emulator settings (unless
 		   we're using libatari800). */
-		if (CFG_save_on_exit)
+		if (CFG_save_on_exit
+#ifdef RPC_ENABLED
+		    && !REMOTE_Enabled()   /* a remote-controlled emulator must not persist its session (e.g. the last cartridge) */
+#endif
+		   )
 			CFG_WriteConfig();
 #endif
 
