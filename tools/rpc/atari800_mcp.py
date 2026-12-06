@@ -20,7 +20,11 @@ import subprocess
 import time
 from pathlib import Path
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from a8png import indexed_png
 
 HERE = Path(__file__).resolve().parent
 BIN = os.environ.get("ATARI800_RPC_BIN", str(HERE.parent.parent / "src" / "atari800"))
@@ -302,6 +306,61 @@ def atari800_assemble_and_run(address: int | str, hex_code: str, steps: int = 0)
     atari800_poke(address, hex_code)
     _ok(f"setpc {_hex(address)}")
     return atari800_step(steps) if steps > 0 else _regs()
+
+
+# ---------------------------------------------------------------- screen & input
+@mcp.tool()
+def atari800_screenshot(scale: int = 2, full: bool = False) -> Image:
+    """Capture the current Atari screen as a PNG image (336x240 visible area x scale)."""
+    status, pixels = _rpc("screen full" if full else "screen", timeout=20)
+    if not status.startswith("ok"):
+        raise RuntimeError(pixels.decode(errors="replace"))
+    w, h = (int(x) for x in status.split()[1:3])
+    _, pal = _rpc("palette")
+    return Image(data=indexed_png(pixels, w, h, pal, max(1, min(scale, 6))), format="png")
+
+
+@mcp.tool()
+def atari800_type_text(text: str) -> str:
+    """Type text on the Atari keyboard (queued; it advances only while the machine runs,
+    so follow with atari800_run(frames=...)). Newlines press RETURN. ~5 frames per character."""
+    return _ok("type " + text.replace("\n", "\\n").replace("\r", "")).decode()
+
+
+@mcp.tool()
+def atari800_press_key(code: int | str, frames: int = 4) -> str:
+    """Press a raw Atari key code (hex, see akey.h; e.g. 1C=ESC, 0C=RETURN, 8E=UP with CTRL)."""
+    return _ok(f"key {_hex(code)} {_hex(max(1, frames))}").decode()
+
+
+@mcp.tool()
+def atari800_joystick(port: int = 0, direction: str = "c", fire: bool = False) -> str:
+    """Hold a joystick state until changed. direction: c u d l r ul ur ll lr, or 'off' to release."""
+    return _ok(f"joy {port} {direction} {1 if fire else 0}").decode()
+
+
+@mcp.tool()
+def atari800_console(keys: list[str] | None = None) -> str:
+    """Hold console keys (start, select, option) until changed; empty/None releases all."""
+    return _ok("consol " + (" ".join(keys) if keys else "none")).decode()
+
+
+@mcp.tool()
+def atari800_load_program(path: str) -> str:
+    """Boot/run a host file (XEX, COM, BAS, ATR, CAR...) with a cold start."""
+    return _ok("load " + os.path.expanduser(path)).decode()
+
+
+@mcp.tool()
+def atari800_save_state(path: str) -> str:
+    """Save the full machine state to a file."""
+    return _ok("savestate " + os.path.expanduser(path)).decode()
+
+
+@mcp.tool()
+def atari800_load_state(path: str) -> str:
+    """Restore a machine state saved with atari800_save_state."""
+    return _ok("loadstate " + os.path.expanduser(path)).decode()
 
 
 if __name__ == "__main__":

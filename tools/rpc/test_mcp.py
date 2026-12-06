@@ -29,7 +29,7 @@ async def main():
                 return json.loads(t) if t.lstrip().startswith("{") else t
             tools = sorted(t.name for t in (await s.list_tools()).tools)
             print("tools:", len(tools), tools)
-            chk("tool count", len(tools), 16)
+            chk("tool count", len(tools), 24)
             print(await call("atari800_launch", pause_at_start=True))
             await asyncio.sleep(0.3)
             await call("atari800_poke", address=0xD40E, data=[0])        # NMI off
@@ -44,6 +44,20 @@ async def main():
             r2 = await call("atari800_registers")
             chk("bp hit PC", r2["PC"], "2005")
             print(await call("atari800_hexdump", address=0x2000, length=16))
+            # --- screen + keyboard through MCP: boot BASIC, type, look at the picture
+            await call("atari800_launch", basic=True)
+            await call("atari800_run", frames=240)
+            await asyncio.sleep(1.5)
+            print(await call("atari800_type_text", text='PRINT "HELLO FROM MCP"\n? 6*7\n'))
+            await call("atari800_run", frames=240)
+            await asyncio.sleep(2.0)
+            shot = await s.call_tool("atari800_screenshot", {"scale": 2})
+            img = shot.content[0]
+            import base64
+            png = base64.b64decode(img.data)
+            Path("/tmp/a8_mcp_shot.png").write_bytes(png)
+            chk("screenshot is PNG", (img.type, png[:8]), ("image", b"\x89PNG\r\n\x1a\n"))
+            chk("screenshot size 672x480", __import__("struct").unpack(">II", png[16:24]), (672, 480))
             chk("bad machine rejected", str(await call("atari800_launch", machine="c64")).startswith("ERROR"), True)
             print(await call("atari800_quit"))
             st = await call("atari800_status")

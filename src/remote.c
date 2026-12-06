@@ -41,6 +41,10 @@
 #include "memory.h"
 #include "monitor.h"
 #include "remote.h"
+#include "afile.h"
+#include "colours.h"
+#include "screen.h"
+#include "statesav.h"
 
 #ifdef RPC_ENABLED
 
@@ -167,14 +171,16 @@ static void reply_err(RPC_Message *m, const char *fmt, ...)
 enum {
     CMD_PING, CMD_PAUSE, CMD_RUN, CMD_STEP, CMD_PEEK, CMD_DUMP,
     CMD_POKE, CMD_FILL, CMD_REGS, CMD_SETREG, CMD_BP, CMD_RESET,
-    CMD_QUIT
+    CMD_QUIT, CMD_SCREEN, CMD_PALETTE, CMD_KEY, CMD_TYPE, CMD_JOY, CMD_CONSOL,
+    CMD_LOAD, CMD_SAVESTATE, CMD_LOADSTATE
 };
 
 static int lookup_cmd(const char *t)
 {
     static const char *names[] = {
         "ping", "pause", "run", "step", "peek", "dump", "poke",
-        "fill", "regs", "setreg", "bp", "reset", "quit"
+        "fill", "regs", "setreg", "bp", "reset", "quit", "screen", "palette", "key",
+        "type", "joy", "consol", "load", "savestate", "loadstate"
     };
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
         if (strcasecmp(t, names[i]) == 0)
@@ -187,8 +193,113 @@ static void cmd_pokebyte(UWORD addr, UBYTE val)
     MEMORY_PutByte(addr, val);
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Input injection state (emulator thread only) */
+
+typedef struct { int code; int down; int up; } RPC_Key;
+#define RPC_KEYQ 512
+static RPC_Key rpc_keyq[RPC_KEYQ];
+static int rpc_keyq_head = 0, rpc_keyq_n = 0;
+static RPC_Key rpc_key_cur;                  /* key currently being held */
+static int rpc_consol_hold = 0;              /* INPUT_CONSOL_* bits held */
+static int rpc_joy_on[4];
+static UBYTE rpc_joy_stick[4];
+static UBYTE rpc_joy_trig[4];
+
+static int rpc_key_push(int code, int down, int up)
+{
+    if (rpc_keyq_n >= RPC_KEYQ)
+        return 0;
+    RPC_Key *k = &rpc_keyq[(rpc_keyq_head + rpc_keyq_n++) % RPC_KEYQ];
+    k->code = code; k->down = down; k->up = up;
+    return 1;
+}
+
+/* ASCII -> Atari key code (-1 = unmappable). \n and \r are RETURN. */
+static int ascii_to_akey(int c)
+{
+    static const int dig[10] = { AKEY_0, AKEY_1, AKEY_2, AKEY_3, AKEY_4,
+                                 AKEY_5, AKEY_6, AKEY_7, AKEY_8, AKEY_9 };
+    static const int low[26] = { AKEY_a, AKEY_b, AKEY_c, AKEY_d, AKEY_e, AKEY_f,
+        AKEY_g, AKEY_h, AKEY_i, AKEY_j, AKEY_k, AKEY_l, AKEY_m, AKEY_n, AKEY_o,
+        AKEY_p, AKEY_q, AKEY_r, AKEY_s, AKEY_t, AKEY_u, AKEY_v, AKEY_w, AKEY_x,
+        AKEY_y, AKEY_z };
+    if (c >= '0' && c <= '9') return dig[c - '0'];
+    if (c >= 'a' && c <= 'z') return low[c - 'a'];
+    if (c >= 'A' && c <= 'Z') return AKEY_SHFT | low[c - 'A'];
+    switch (c) {
+    case '\n': case '\r': return AKEY_RETURN;
+    case '\t': return AKEY_TAB;
+    case ' ': return AKEY_SPACE;      case '!': return AKEY_EXCLAMATION;
+    case '"': return AKEY_DBLQUOTE;   case '#': return AKEY_HASH;
+    case '$': return AKEY_DOLLAR;     case '%': return AKEY_PERCENT;
+    case '&': return AKEY_AMPERSAND;  case '\'': return AKEY_QUOTE;
+    case '@': return AKEY_AT;         case '(': return AKEY_PARENLEFT;
+    case ')': return AKEY_PARENRIGHT; case '<': return AKEY_LESS;
+    case '>': return AKEY_GREATER;    case '=': return AKEY_EQUAL;
+    case '?': return AKEY_QUESTION;   case '-': return AKEY_MINUS;
+    case '+': return AKEY_PLUS;       case '*': return AKEY_ASTERISK;
+    case '/': return AKEY_SLASH;      case ':': return AKEY_COLON;
+    case ';': return AKEY_SEMICOLON;  case ',': return AKEY_COMMA;
+    case '.': return AKEY_FULLSTOP;   case '_': return AKEY_UNDERSCORE;
+    case '[': return AKEY_BRACKETLEFT; case ']': return AKEY_BRACKETRIGHT;
+    case '^': return AKEY_CIRCUMFLEX; case '\\': return AKEY_BACKSLASH;
+    case '|': return AKEY_BAR;
+    }
+    return -1;
+}
+
+/* Called every running frame: feed queued keys and held console keys. */
+static void rpc_apply_input(void)
+{
+    if (rpc_key_cur.down > 0) {
+        INPUT_key_code = rpc_key_cur.code;
+        INPUT_key_shift = (rpc_key_cur.code & AKEY_SHFT) != 0;
+        rpc_key_cur.down--;
+    } else if (rpc_key_cur.up > 0) {
+        rpc_key_cur.up--;
+    } else if (rpc_keyq_n > 0) {
+        rpc_key_cur = rpc_keyq[rpc_keyq_head];
+        rpc_keyq_head = (rpc_keyq_head + 1) % RPC_KEYQ;
+        rpc_keyq_n--;
+        INPUT_key_code = rpc_key_cur.code;
+        INPUT_key_shift = (rpc_key_cur.code & AKEY_SHFT) != 0;
+        rpc_key_cur.down--;
+    }
+    INPUT_key_consol |= INPUT_CONSOL_NONE;
+    INPUT_key_consol &= ~rpc_consol_hold;
+}
+
+/* Hook for input.c: override a joystick port's direction and trigger. */
+void REMOTE_OverrideJoy(int port, unsigned char *stick, unsigned char *trig)
+{
+    if (rpc_enabled && port >= 0 && port < 4 && rpc_joy_on[port]) {
+        *stick = rpc_joy_stick[port];
+        *trig = rpc_joy_trig[port];
+    }
+}
+
+/* Text after the first whitespace-delimited token (for paths and text). */
+static const char *rest_of(const char *line)
+{
+    while (*line == ' ' || *line == '\t') line++;
+    while (*line && *line != ' ' && *line != '\t') line++;
+    while (*line == ' ' || *line == '\t') line++;
+    return line;
+}
+
+static void trim_eol(char *s)
+{
+    size_t n = strlen(s);
+    while (n && (s[n-1] == '\r' || s[n-1] == '\n')) s[--n] = '\0';
+}
+
 static int rpc_execute(RPC_Message *m, char *line)
 {
+    char orig[512];
+    strncpy(orig, line, sizeof orig - 1);
+    orig[sizeof orig - 1] = '\0';
     /* Break into tokens (space separated). First token is the command. */
     char *saveptr = NULL;
     char *tok = strtok_r(line, " \t\r\n", &saveptr);
@@ -406,6 +517,132 @@ static int rpc_execute(RPC_Message *m, char *line)
             return 0;
         }
 
+        case CMD_SCREEN: {
+            /* visible 336x240 by default; "screen full" = whole 384x240 buffer */
+            static UBYTE img[Screen_WIDTH * Screen_HEIGHT];
+            int full = have1 && strcasecmp(a1, "full") == 0;
+            int x0 = full ? 0 : 24, w = full ? Screen_WIDTH : 336, h = Screen_HEIGHT;
+            const UBYTE *src = (const UBYTE *) Screen_atari;
+            char st[48];
+            if (src == NULL) { reply_err(m, "screen: no frame buffer"); return 0; }
+            for (int y = 0; y < h; y++)
+                memcpy(img + y * w, src + y * Screen_WIDTH + x0, (size_t) w);
+            snprintf(st, sizeof st, "ok %d %d", w, h);   /* dims ride in the status line */
+            reply(m, st, img, (size_t) w * (size_t) h);
+            return 0;
+        }
+
+        case CMD_PALETTE: {
+            UBYTE pal[256 * 3];
+            for (int i = 0; i < 256; i++) {
+                pal[i * 3] = Colours_GetR(i);
+                pal[i * 3 + 1] = Colours_GetG(i);
+                pal[i * 3 + 2] = Colours_GetB(i);
+            }
+            reply(m, "ok", pal, sizeof pal);
+            return 0;
+        }
+
+        case CMD_KEY: {      /* key HEXCODE [FRAMES]  (raw Atari key code, see akey.h) */
+            int ok;
+            long code = hexparse(a1 ? a1 : "", &ok);
+            long fr = 4;
+            if (!have1 || !ok) { reply_err(m, "key: need hex Atari key code"); return 0; }
+            if (have2) { fr = hexparse(a2, &ok); if (!ok || fr < 1) fr = 4; }
+            rpc_key_push((int) code, (int) fr, 4);
+            reply_ok(m, "queued");
+            return 0;
+        }
+
+        case CMD_TYPE: {     /* type TEXT...  (rest of line; \n = RETURN) */
+            char text[512];
+            int n = 0, bad = 0;
+            strncpy(text, rest_of(orig), sizeof text - 1);
+            text[sizeof text - 1] = '\0';
+            trim_eol(text);
+            for (const char *p = text; *p; p++) {
+                int ch = (unsigned char) *p;
+                if (ch == '\\' && p[1]) {            /* escapes: \n \t \\ */
+                    p++;
+                    ch = (*p == 'n') ? '\n' : (*p == 't') ? '\t' : (unsigned char) *p;
+                }
+                int k = ascii_to_akey(ch);
+                if (k < 0) { bad++; continue; }
+                if (!rpc_key_push(k, 3, 4)) { reply_err(m, "type: key queue full"); return 0; }
+                n++;
+            }
+            {
+                char b[64];
+                snprintf(b, sizeof b, "queued %d keys%s", n, bad ? " (some unmappable chars skipped)" : "");
+                reply_ok(m, b);
+            }
+            return 0;
+        }
+
+        case CMD_JOY: {      /* joy PORT(0-3) DIR [FIRE 0|1]; DIR c u d l r ul ur ll lr, "off" releases */
+            int port = have1 ? atoi(a1) : -1;
+            char *a3 = strtok_r(NULL, " \t\r\n", &saveptr);
+            UBYTE v = INPUT_STICK_CENTRE;
+            if (port < 0 || port > 3 || !have2) { reply_err(m, "joy: joy PORT DIR [FIRE]"); return 0; }
+            if (strcasecmp(a2, "off") == 0) { rpc_joy_on[port] = 0; reply_ok(m, "released"); return 0; }
+            if (!strcasecmp(a2, "c") || !strcasecmp(a2, "center")) v = INPUT_STICK_CENTRE;
+            else if (!strcasecmp(a2, "u") || !strcasecmp(a2, "up")) v = INPUT_STICK_FORWARD;
+            else if (!strcasecmp(a2, "d") || !strcasecmp(a2, "down")) v = INPUT_STICK_BACK;
+            else if (!strcasecmp(a2, "l") || !strcasecmp(a2, "left")) v = INPUT_STICK_LEFT;
+            else if (!strcasecmp(a2, "r") || !strcasecmp(a2, "right")) v = INPUT_STICK_RIGHT;
+            else if (!strcasecmp(a2, "ul")) v = INPUT_STICK_UL;
+            else if (!strcasecmp(a2, "ur")) v = INPUT_STICK_UR;
+            else if (!strcasecmp(a2, "ll")) v = INPUT_STICK_LL;
+            else if (!strcasecmp(a2, "lr")) v = INPUT_STICK_LR;
+            else { reply_err(m, "joy: bad direction %s", a2); return 0; }
+            rpc_joy_stick[port] = v;
+            rpc_joy_trig[port] = (a3 && atoi(a3)) ? 0 : 1;   /* 0 = pressed */
+            rpc_joy_on[port] = 1;
+            reply_ok(m, "ok");
+            return 0;
+        }
+
+        case CMD_CONSOL: {   /* consol [start] [select] [option] | none -- held until changed */
+            int mask = 0;
+            for (char *t = a1; t != NULL; t = strtok_r(NULL, " \t\r\n", &saveptr)) {
+                if (!strcasecmp(t, "start")) mask |= INPUT_CONSOL_START;
+                else if (!strcasecmp(t, "select")) mask |= INPUT_CONSOL_SELECT;
+                else if (!strcasecmp(t, "option")) mask |= INPUT_CONSOL_OPTION;
+                else if (strcasecmp(t, "none")) { reply_err(m, "consol: bad key %s", t); return 0; }
+            }
+            rpc_consol_hold = mask;
+            reply_ok(m, "ok");
+            return 0;
+        }
+
+        case CMD_LOAD: {     /* load PATH: boot/run an XEX, COM, BAS, ATR, CAR, ... (cold start) */
+            char path[400];
+            strncpy(path, rest_of(orig), sizeof path - 1);
+            path[sizeof path - 1] = '\0';
+            trim_eol(path);
+            if (!path[0]) { reply_err(m, "load: need path"); return 0; }
+            if (AFILE_OpenFile(path, TRUE, 1, FALSE) == 0) { reply_err(m, "load: cannot open %s", path); return 0; }
+            reply_ok(m, "loaded");
+            return 0;
+        }
+
+        case CMD_SAVESTATE:
+        case CMD_LOADSTATE: {
+            char path[400];
+            int save = lookup_cmd(tok) == CMD_SAVESTATE;
+            strncpy(path, rest_of(orig), sizeof path - 1);
+            path[sizeof path - 1] = '\0';
+            trim_eol(path);
+            if (!path[0]) { reply_err(m, "need path"); return 0; }
+            CPU_GetStatus();
+            if (save ? StateSav_SaveAtariState(path, "wb", TRUE) : StateSav_ReadAtariState(path, "rb")) {
+                reply_ok(m, save ? "state saved" : "state loaded");
+            } else {
+                reply_err(m, "%s failed: %s", save ? "savestate" : "loadstate", path);
+            }
+            return 0;
+        }
+
         case CMD_QUIT:
             rpc_quit = 1;
             reply_ok(m, "bye");
@@ -554,6 +791,7 @@ int REMOTE_Frame(void)
     }
     if (rpc_mode == RPC_MODE_PAUSED)
         return 1;                       /* skip this frame: machine is frozen */
+    rpc_apply_input();
     if (rpc_mode == RPC_MODE_RUNCOUNT) {
         if (Atari800_nframes - rpc_run_base >= rpc_run_n) {
             rpc_mode = RPC_MODE_PAUSED;
@@ -683,8 +921,11 @@ static void *rpc_client(void *arg)
         pthread_mutex_init(&m->mu, NULL);
         pthread_cond_init(&m->cv, NULL);
 
-        ssize_t n = rpc_read_line(fd, m->line, sizeof m->line);
-        if (n <= 0) {
+        ssize_t n;
+        do {
+            n = rpc_read_line(fd, m->line, sizeof m->line);
+        } while (n == 0);                    /* ignore blank lines */
+        if (n < 0) {
             close(fd);
             pthread_mutex_destroy(&m->mu);
             pthread_cond_destroy(&m->cv);

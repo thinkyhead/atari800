@@ -22,6 +22,14 @@
  *   bp ADDR                   -> break when PC==ADDR
  *   bp ADDR clear | bp clear  -> remove address breakpoint / all breakpoints
  *   reset [cold|warm]         -> Atari800_Coldstart() / Atari800_Warmstart()
+ *   screen [full]             -> status "ok W H"; body = W*H palette indexes (336x240, or 384x240)
+ *   palette                   -> 768 bytes RGB for the 256 palette indexes
+ *   key HEX [FRAMES]          -> press a raw Atari key code (akey.h) for FRAMES (default 4)
+ *   type TEXT                 -> type ASCII text (\n = RETURN); queued, advances while running
+ *   joy PORT DIR [FIRE]       -> hold joystick (DIR c|u|d|l|r|ul|ur|ll|lr, off); FIRE 0|1
+ *   consol [start] [select] [option] | none -> hold console keys
+ *   load PATH                 -> boot/run XEX/COM/BAS/ATR/CAR (cold start)
+ *   savestate PATH / loadstate PATH
  *   quit                      -> exit the emulator cleanly
  *
  * Concurrency: commands are queued from per-connection reader threads and
@@ -57,5 +65,8 @@ int REMOTE_StepTick(unsigned pc);
 
 /* 1 if a resume just left a breakpoint at PC: suppress it for one instruction. */
 int REMOTE_SkipBreak(unsigned pc);
+
+/* Joystick override hook called from input.c (INPUT_Frame). */
+void REMOTE_OverrideJoy(int port, unsigned char *stick, unsigned char *trig);
 
 #endif /* REMOTE_H_ */
