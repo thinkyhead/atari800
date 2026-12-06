@@ -708,8 +708,16 @@ static int rpc_bp_add(UWORD addr)
         if (e->enabled && (e->condition & MONITOR_BREAKPOINT_PC) && e->value == addr)
             return 1;   /* already present */
     }
-    if (MONITOR_breakpoint_table_size >= MONITOR_BREAKPOINT_TABLE_MAX)
+    /* Table entries are ANDed; alternatives are separated by an OR entry. */
+    if (MONITOR_breakpoint_table_size + (MONITOR_breakpoint_table_size ? 2 : 1) > MONITOR_BREAKPOINT_TABLE_MAX)
         return 0;
+    if (MONITOR_breakpoint_table_size > 0) {
+        MONITOR_breakpoint_cond *sep = &MONITOR_breakpoint_table[MONITOR_breakpoint_table_size++];
+        sep->enabled = TRUE;
+        sep->condition = MONITOR_BREAKPOINT_OR;
+        sep->value = 0;
+        sep->m_addr = 0;
+    }
     MONITOR_breakpoint_cond *e = &MONITOR_breakpoint_table[MONITOR_breakpoint_table_size++];
     e->enabled = TRUE;
     e->condition = MONITOR_BREAKPOINT_PC | MONITOR_BREAKPOINT_EQUAL;
@@ -723,9 +731,13 @@ static int rpc_bp_remove(UWORD addr)
     for (int i = 0; i < MONITOR_breakpoint_table_size; i++) {
         MONITOR_breakpoint_cond *e = &MONITOR_breakpoint_table[i];
         if (e->enabled && (e->condition & MONITOR_BREAKPOINT_PC) && e->value == addr) {
-            for (int j = i; j < MONITOR_breakpoint_table_size - 1; j++)
-                MONITOR_breakpoint_table[j] = MONITOR_breakpoint_table[j + 1];
-            MONITOR_breakpoint_table_size--;
+            /* drop the entry and one adjoining OR separator */
+            int from = i, n = 1;
+            if (i > 0 && MONITOR_breakpoint_table[i - 1].condition == MONITOR_BREAKPOINT_OR) { from = i - 1; n = 2; }
+            else if (i + 1 < MONITOR_breakpoint_table_size && MONITOR_breakpoint_table[i + 1].condition == MONITOR_BREAKPOINT_OR) n = 2;
+            for (int j = from; j + n < MONITOR_breakpoint_table_size; j++)
+                MONITOR_breakpoint_table[j] = MONITOR_breakpoint_table[j + n];
+            MONITOR_breakpoint_table_size -= n;
             return 1;
         }
     }
