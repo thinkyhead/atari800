@@ -456,6 +456,7 @@ static int rpc_execute(RPC_Message *m, char *line)
                 CPU_regS = (UBYTE) (v & 0xff);
             } else if (strcasecmp(a1, "P") == 0) {
                 CPU_regP = (UBYTE) (v & 0xff);
+                CPU_PutStatus();   /* N, V, Z, C live in separate variables; without this the next regs overwrites P */
             } else {
                 reply_err(m, "setreg: unknown register %s", a1);
                 return 0;
