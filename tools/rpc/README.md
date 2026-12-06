@@ -1,6 +1,6 @@
 # atari800 RPC
 
-Control of atari800 over a socket, for scripts, editors, debuggers and test harnesses.
+Headless control of atari800 for scripts, agents (MCP) and editor front-ends.
 
 Build: `./autogen.sh && ./configure --enable-rpc --with-video=sdl2 && make` (`--enable-rpc` is off by default; it needs
 `--enable-monitorbreak`, UNIX-domain sockets and POSIX threads, so it is not available on Windows, DOS or libatari800 builds).
@@ -31,5 +31,7 @@ Notes: `regs` while running is a frame-boundary snapshot; exact when paused/step
 With NMI enabled a `step` may enter the OS interrupt handler, as on hardware.
 
 ## Files
+- `atari800_mcp.py` - MCP server (26 tools), `uv run --script`; needs `mcp<2`.
+- `a8png.py` - stdlib PNG encoder for frames.
 - Tests: `a8rpc_smoke.py` (protocol), `a8rpc_cpu_test.py` (step/breakpoints; needs a `-nobasic -rpc /tmp/a8rpc.sock` instance),
-  `a8rpc_io_test.py` (screen/input/state/load; launches its own).
+  `a8rpc_io_test.py` (screen/input/state/load; launches its own), `test_mcp.py` (end-to-end over MCP stdio).
